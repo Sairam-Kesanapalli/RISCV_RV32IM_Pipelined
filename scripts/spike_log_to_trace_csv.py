@@ -10,10 +10,9 @@ Why a local parser?
   - The upstream parser expects a boot-ROM trampoline (starting at 0x1000) that
     our bare-metal tests do not have.
   - Spike's default RAM base is 0x80000000, but our RTL starts at PC=0.
-    We subtract --base from PC values so the traces align.
-  - Register write-back values are left UNTOUCHED — test programs should be
-    written to avoid address-dependent register values (use relative branches,
-    avoid storing PC-derived values that will be compared).
+    We subtract --base from PCs and from JAL, JALR, and AUIPC writeback values.
+  - Other writeback values are copied from Spike. Values derived indirectly
+    from addresses can still differ when Spike and RTL use different bases.
 
 Usage:
     python3 scripts/spike_log_to_trace_csv.py --log spike.log --csv spike.csv
@@ -69,11 +68,10 @@ def gpr_to_abi(gpr):
 def parse_spike_log(log_path, csv_path, base=0x80000000):
     """Parse a Spike commit log and emit a RISCV-DV compatible trace CSV.
 
-    The --base offset is subtracted ONLY from PC values (which are always code
-    addresses). Register writeback values are emitted verbatim — the test
-    assembly must be written so that register values are identical in both
-    environments (i.e. avoid storing absolute code addresses into registers
-    that will be compared).
+    Subtract --base from each PC and from JAL, JALR, and AUIPC writebacks,
+    wrapping the results to 32 bits. Other writebacks retain Spike's values.
+    Use the same program addresses in Spike and RTL to compare values that
+    depend indirectly on addresses.
     """
 
     with open(log_path, "r") as f_in, open(csv_path, "w", newline="") as f_out:
@@ -148,8 +146,9 @@ def main():
     parser.add_argument("--csv", required=True,
                         help="Output trace CSV file")
     parser.add_argument("--base", type=lambda x: int(x, 0), default=0x80000000,
-                        help="Spike RAM base address to subtract from PCs "
-                             "(default: 0x80000000). Set to 0 to disable.")
+                        help="Spike RAM base to subtract from PCs and JAL, JALR, "
+                             "and AUIPC writebacks (default: 0x80000000). "
+                             "Set to 0 to disable.")
     args = parser.parse_args()
     parse_spike_log(args.log, args.csv, args.base)
     print(f"Successfully converted Spike log {args.log} to CSV {args.csv}")

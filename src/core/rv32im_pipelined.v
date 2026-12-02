@@ -7,7 +7,10 @@
  *********************************************************************************/
 module rv32im_pipelined #(
     parameter XLEN = 32,
-    parameter INIT_FILE = ""
+    parameter INIT_FILE = "",
+    parameter [XLEN-1:0] RESET_PC = 0,
+    parameter IMEM_DEPTH = 2048,
+    parameter DMEM_DEPTH = 2048
 )(
     input clk,
     input rst_n
@@ -198,6 +201,8 @@ module rv32im_pipelined #(
     wire [XLEN-1:0] mem_instr;
 
     instruction_memory #(
+        .XLEN(XLEN),
+        .DEPTH(IMEM_DEPTH),
         .INIT_FILE(INIT_FILE)
     ) imem (
         .addr(PC),
@@ -211,7 +216,7 @@ module rv32im_pipelined #(
     // Update the PC sequentially on every clock edge, subject to stall and halt
     always @(posedge clk) begin
         if (!rst_n)
-            PC <= 0;
+            PC <= RESET_PC;
         else if (!pipeline_stall && !halt)
             PC <= PC_next;
     end
@@ -648,7 +653,10 @@ module rv32im_pipelined #(
     // =========================================================================
     wire [XLEN-1:0] mem_data;
 
-    data_mem dm(
+    data_mem #(
+        .XLEN(XLEN),
+        .DEPTH(DMEM_DEPTH)
+    ) dm (
         .clk(clk),
         .MemRead(ex_mem_MemRead),
         .MemWrite(ex_mem_MemWrite),
