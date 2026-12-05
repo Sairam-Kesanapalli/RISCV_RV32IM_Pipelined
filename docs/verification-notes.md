@@ -122,7 +122,16 @@ python3 scripts/compare_store_traces.py spike.log rtl_trace.log --tohost 8000104
 
 The checker includes the successful `tohost` write as the final store. In RTL, its write reaches MEM one edge before it retires in WB. When it retires, a younger store can already be in MEM. The monitor excludes writes on that retirement edge so both traces end at the same instruction. The boundary smoke test places another `sw` immediately after the `tohost` store and still matches four writes.
 
-The checker returns a nonzero status for the first mismatch, extra or missing write, or invalid trace record. Use it alongside the register comparison. The check observes the write interface. Checking the RAM contents themselves would require a readback or memory signature. [Write monitor](../tb/riscv_dv_tb.v#L203) · [Store checker](../scripts/compare_store_traces.py)
+The checker returns a nonzero status for the first mismatch, extra or missing write, or invalid trace record. The check observes the write interface. Checking the RAM contents themselves would require a readback or memory signature. [Write monitor](../tb/riscv_dv_tb.v#L203) · [Store checker](../scripts/compare_store_traces.py)
+
+For a full comparison, run both checks with one command:
+
+```bash
+python3 scripts/compare_dv_traces.py spike.log rtl_trace.log \
+    --tohost 80001040 --riscv-dv ../../riscv-dv --output-dir compare
+```
+
+The command writes both CSVs for inspection. It starts the Spike register trace at the RTL reset address and ends at the same successful `tohost` store used by the store checker. Spike can execute more instructions before its host processes the completion. The comparison excludes that tail and exits nonzero if either check fails, including when the upstream register comparator prints `[FAILED]` with exit status zero. [Combined checker](../scripts/compare_dv_traces.py)
 
 ## Decisions already in the core and verification flow
 

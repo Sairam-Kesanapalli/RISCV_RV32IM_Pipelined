@@ -23,6 +23,7 @@ import argparse
 import csv
 import re
 import sys
+from itertools import islice
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +66,7 @@ def gpr_to_abi(gpr):
 # ---------------------------------------------------------------------------
 # Main parser
 # ---------------------------------------------------------------------------
-def parse_spike_log(log_path, csv_path, base=0x80000000):
+def parse_spike_log(log_path, csv_path, base=0x80000000, first_line=1, last_line=None):
     """Parse a Spike commit log and emit a RISCV-DV compatible trace CSV.
 
     Subtract --base from each PC and from JAL, JALR, and AUIPC writebacks,
@@ -82,7 +83,7 @@ def parse_spike_log(log_path, csv_path, base=0x80000000):
 
         pending = None          # instruction waiting for its commit line
 
-        for line in f_in:
+        for line in islice(f_in, first_line - 1, last_line):
             # Skip non-core lines (warnings, ISA banner, etc.)
             instr_match = INSTR_RE.match(line)
             if instr_match:
