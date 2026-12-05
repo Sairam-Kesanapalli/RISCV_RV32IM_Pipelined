@@ -79,9 +79,9 @@ The converter adjusts the recorded result after execution. If a later `addi x6, 
 
 ### Shared-address smoke test
 
-The DV testbench now resets at `0x80000000` and loads the complete ELF-derived word image into both memories. The linker gives ELF sections their logical addresses. Objcopy places those sections at the corresponding offsets in the binary, and `$readmemh` loads the resulting words by array index. The first word of the hex file goes in slot 0. There is no high-address marker in the hex. [DV image loading](../tb/riscv_dv_tb.v#L115)
+The DV testbench now resets at `0x80000000` and loads the complete ELF-derived word image into both memories. The linker gives ELF sections their logical addresses. Objcopy puts those sections at the corresponding offsets in the binary. The testbench loads the resulting hex words by array index. The first word of a plain hex file goes in slot 0. A sparse file can use `@word_index` to position the next word. [DV image loading](../tb/riscv_dv_tb.v#L94)
 
-Each DV memory has 65,536 words. With `addr[17:2]` as the index, the modules map `0x80000000` to slot 0, `0x80000004` to slot 1 and `0x80001000` to slot 1024. The core still uses the full PC and effective addresses in its arithmetic. This mapping aliases addresses outside the 256 KiB window. Explicit base subtraction with a range check is an option if the RTL needs to enforce the window. [Core reset and fetch](../src/core/rv32im_pipelined.v#L200) · [Instruction memory](../src/memory/instruction_memory.v#L79) · [Data memory](../src/memory/data_mem.v#L34)
+Each DV memory has 65,536 words. With `addr[17:2]` as the index, the modules map `0x80000000` to slot 0, `0x80000004` to slot 1 and `0x80001000` to slot 1024. The core still uses the full PC and effective addresses in its arithmetic. The DV testbench rejects data accesses and retired instructions outside that window so aliased array slots cannot produce a passing result. It also rejects malformed, empty and oversized word images before releasing reset. [Core reset and fetch](../src/core/rv32im_pipelined.v#L200) · [DV testbench](../tb/riscv_dv_tb.v)
 
 Spike and RTL produced identical CSVs with the local Spike converter set to `--base 0`. The first jump saved its return address, the target consumed it in an `addi`, and a later load read the ELF's initialized data.
 

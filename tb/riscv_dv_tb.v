@@ -87,13 +87,96 @@ module riscv_dv_tb;
                            rv.mem_wb_byte_en == 4'b1111 &&
                            rv.mem_wb_write_data_in !== 32'd0;
 
+    function automatic bit in_memory(input [31:0] addr, input integer depth);
+        return !$isunknown(addr) && addr >= RESET_PC && ((addr - RESET_PC) >> 2) < depth;
+    endfunction
+
+    // Read word hex with optional @word offsets and comments. Validate before
+    // releasing reset so a simulator warning cannot become a passing test.
+    task automatic load_program_image;
+        integer ch, digits, index;
+        reg [3:0] nibble;
+        reg [31:0] value;
+        bit address_token, loaded_word, comment_closed;
+
+        index = 0;
+        loaded_word = 0;
+        ch = $fgetc(image_file);
+        while (ch >= 0) begin
+            if (ch <= 32) begin
+                ch = $fgetc(image_file);
+            end else if (ch == "/") begin
+                ch = $fgetc(image_file);
+                if (ch == "/") begin
+                    while (ch >= 0 && ch != 10)
+                        ch = $fgetc(image_file);
+                end else if (ch == "*") begin
+                    comment_closed = 0;
+                    ch = $fgetc(image_file);
+                    while (ch >= 0 && !comment_closed) begin
+                        if (ch == "*") begin
+                            ch = $fgetc(image_file);
+                            comment_closed = (ch == "/");
+                        end else
+                            ch = $fgetc(image_file);
+                    end
+                    if (!comment_closed)
+                        $fatal(1, "Unterminated comment in %0s", program_hex);
+                    ch = $fgetc(image_file);
+                end else
+                    $fatal(1, "Invalid comment in %0s", program_hex);
+            end else begin
+                address_token = (ch == "@");
+                if (address_token)
+                    ch = $fgetc(image_file);
+                digits = 0;
+                value = 0;
+                while (ch > 32 && ch != "/") begin
+                    if (ch != "_") begin
+                        if (ch >= "0" && ch <= "9")
+                            nibble = ch - "0";
+                        else if (ch >= "a" && ch <= "f")
+                            nibble = ch - "a" + 10;
+                        else if (ch >= "A" && ch <= "F")
+                            nibble = ch - "A" + 10;
+                        else if (!address_token && (ch == "x" || ch == "X"))
+                            nibble = 4'hx;
+                        else if (!address_token && (ch == "z" || ch == "Z"))
+                            nibble = 4'hz;
+                        else
+                            $fatal(1, "Invalid hex character '%c' in %0s near word 0x%0h",
+                                   ch, program_hex, index);
+                        digits = digits + 1;
+                        value = {value[27:0], nibble};
+                    end
+                    ch = $fgetc(image_file);
+                end
+                if (digits == 0 || digits > 8)
+                    $fatal(1, "Invalid hex token in %0s near word 0x%0h", program_hex, index);
+                if (address_token) begin
+                    if (value >= IMEM_DEPTH || value >= DMEM_DEPTH)
+                        $fatal(1, "Image offset 0x%0h exceeds memory depth", value);
+                    index = value;
+                end else begin
+                    if (index >= IMEM_DEPTH || index >= DMEM_DEPTH)
+                        $fatal(1, "Image exceeds memory depth at word 0x%0h", index);
+                    rv.imem.instr_memory[index] = value;
+                    rv.dm.memory[index] = value;
+                    index = index + 1;
+                    loaded_word = 1;
+                end
+            end
+        end
+        if (!loaded_word)
+            $fatal(1, "Program image %0s is empty", program_hex);
+    endtask
+
     initial begin
         // ---- Parse plusargs ----
         if (!$value$plusargs("PROGRAM_HEX=%s", program_hex))
             $fatal(1, "Specify +PROGRAM_HEX=<path_to_hex>");
-        if (!$value$plusargs("TOHOST=%h", tohost_addr) || $isunknown(tohost_addr) ||
-            tohost_addr[1:0] != 0 || tohost_addr < RESET_PC ||
-            ((tohost_addr - RESET_PC) >> 2) >= DMEM_DEPTH)
+        if (!$value$plusargs("TOHOST=%h", tohost_addr) ||
+            !in_memory(tohost_addr, DMEM_DEPTH) || tohost_addr[1:0] != 0)
             $fatal(1, "Specify +TOHOST=<aligned ELF symbol address in data memory>");
         if (!$value$plusargs("MAX_CYCLES=%d", max_cycles))
             max_cycles = MAX_CYCLES;
@@ -103,7 +186,6 @@ module riscv_dv_tb;
         image_file = $fopen(program_hex, "r");
         if (image_file == 0)
             $fatal(1, "Could not open program image %0s", program_hex);
-        $fclose(image_file);
 
         // ---- Open trace log ----
         rtl_trace_file = $fopen("rtl_trace.log", "w");
@@ -123,8 +205,8 @@ module riscv_dv_tb;
 
         // Image word 0 represents logical address 0x80000000 in both memories.
         $display("[riscv_dv_tb] Loading program: %0s", program_hex);
-        $readmemh(program_hex, rv.imem.instr_memory);
-        $readmemh(program_hex, rv.dm.memory);
+        load_program_image();
+        $fclose(image_file);
 
         // ---- Release reset ----
         @(negedge clk);
@@ -205,9 +287,14 @@ module riscv_dv_tb;
     // The tohost write was sampled in MEM on the previous edge. Any MEM
     // write during its retirement is younger and outside the trace.
     always @(posedge clk) begin
-        if (rst_n && !test_done && !tohost_retiring && rv.dm.MemWrite)
-            $fdisplay(rtl_trace_file, "MEM_WRITE: pc=0x%08h addr=0x%08h data=0x%08h mask=%04b",
-                rv.ex_mem_pc, rv.dm.addr, rv.dm.write_data, rv.dm.byte_en);
+        if (rst_n && !test_done && !tohost_retiring) begin
+            if ((rv.dm.MemRead || rv.dm.MemWrite) && !in_memory(rv.dm.addr, DMEM_DEPTH))
+                $fatal(1, "Data access outside DV memory: pc=0x%08h addr=0x%08h",
+                       rv.ex_mem_pc, rv.dm.addr);
+            if (rv.dm.MemWrite)
+                $fdisplay(rtl_trace_file, "MEM_WRITE: pc=0x%08h addr=0x%08h data=0x%08h mask=%04b",
+                    rv.ex_mem_pc, rv.dm.addr, rv.dm.write_data, rv.dm.byte_en);
+        end
     end
 
     // =========================================================================
@@ -220,6 +307,8 @@ module riscv_dv_tb;
     //
     always @(posedge clk) begin
         if (rst_n && rv.mem_wb_valid && !test_done) begin
+            if (!in_memory(rv.mem_wb_pc, IMEM_DEPTH))
+                $fatal(1, "Instruction outside DV memory: pc=0x%08h", rv.mem_wb_pc);
             $fdisplay(rtl_trace_file, "CYCLE: %0d", sim_cycle);
             $fdisplay(rtl_trace_file, "  ALWAYS: pc=0x%08h instr=0x%08h rd_addr=x%0d rd_wdata=0x%08h rf_wen=%0b pc_next=0x%08h",
                 rv.mem_wb_pc, rv.mem_wb_instr, rv.mem_wb_rd, rv.wb_write_data, rv.mem_wb_RegWrite, rv.mem_wb_pc_next);
