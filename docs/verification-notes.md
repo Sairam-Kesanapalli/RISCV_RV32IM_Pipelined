@@ -91,7 +91,7 @@ Spike and RTL produced identical CSVs with the local Spike converter set to `--b
 | `80000008` | `addi x6, x1, 8` | `t1:8000000c` |
 | `80000014` | `lw x7, 0(x5)` | `t2:1234abcd` |
 
-The RTL retired nine instructions and reported success when it retired a word store of 1 to `tohost` at `0x80001040`. The comparator matched eight register updates. A second RTL run with a two-cycle limit failed the watchdog as expected. The separate store comparison remains the next checkpoint. [DV completion logic](../tb/riscv_dv_tb.v#L188)
+The RTL retired nine instructions and reported success when it retired a word store of 1 to `tohost` at `0x80001040`. The comparator matched eight register updates. A second RTL run with a two-cycle limit failed the watchdog as expected. [DV completion logic](../tb/riscv_dv_tb.v#L188)
 
 ## What a trace comparison can prove about stores
 
@@ -101,7 +101,28 @@ Here, `sw` stores decimal 30 (`0x1e`) and the following `lw` writes 30 to `x4`. 
 
 Two edits to temporary CSV copies demonstrate the boundary. Changing the store row's PC and instruction word still produced `[PASSED]: 5 matched`. Changing the load's value from `tp:0000001e` to `tp:00000019` produced `[FAILED]: 4 matched, 1 mismatch`, with the mismatch at PC `00000014`. These edits exercise the comparator using the same simulation output.
 
-A future direct store check can compare each retired store's address, access width and bytes against Spike's memory effects. The RTL provides a byte-lane mask and lane-aligned write data. The Spike example provides an address and value, and the instruction encoding supplies the width. A final memory signature can also cover test-defined memory ranges, including values that no instruction reads back.
+### Direct store comparison
+
+The DV testbench writes a `MEM_WRITE:` record on the same clock edge that data memory samples its write enable, address, write data and byte enables. Spike's built-in `--log-commits` option prints `mem <address> <value>` for a store. The checker uses Spike's instruction bits to get the store width and the RTL mask to get the enabled lanes. Both become a list of byte addresses and values, which the checker compares in store order along with the PC and effective address.
+
+```text
+Spike  core   0: 3 0x80000010 (0x006280a3) mem 0x80001001 0xcd
+RTL    MEM_WRITE: pc=0x80000010 addr=0x80001001 data=0xcdcdcdcd mask=0010
+Both   [0x80001001]=0xcd
+```
+
+The store-only smoke test runs `sb`, `sh` and `sw`, then jumps over a wrong-path store. The matching run reports four writes including the completion store. In a temporary RTL copy, changing the byte enable for the first store from `0010` to `0001` moved the write from `0x80001001` to `0x80001000`. The register comparator still matched all six updates. The store checker failed at PC `0x80000010`, the `sb` itself.
+
+After running the ELF in Spike and completing the DV simulation successfully, pass the same hex `tohost` address to the store checker that you passed to `+TOHOST`. Use the shared-address DV logs.
+
+```bash
+spike --isa=rv32im -l --log-commits test.elf > spike.log 2>&1
+python3 scripts/compare_store_traces.py spike.log rtl_trace.log --tohost 80001040
+```
+
+The checker includes the successful `tohost` write as the final store. In RTL, its write reaches MEM one edge before it retires in WB. When it retires, a younger store can already be in MEM. The monitor excludes writes on that retirement edge so both traces end at the same instruction. The boundary smoke test places another `sw` immediately after the `tohost` store and still matches four writes.
+
+The checker returns a nonzero status for the first mismatch, extra or missing write, or invalid trace record. Use it alongside the register comparison. The check observes the write interface. Checking the RAM contents themselves would require a readback or memory signature. [Write monitor](../tb/riscv_dv_tb.v#L203) · [Store checker](../scripts/compare_store_traces.py)
 
 ## Decisions already in the core and verification flow
 
