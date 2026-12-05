@@ -213,11 +213,11 @@ module rv32im_pipelined #(
     // to match the golden model's halt behavior.
     wire halt = (mem_instr === 32'hxxxxxxxx);
 
-    // Update the PC sequentially on every clock edge, subject to stall and halt
+    // A resolved redirect takes priority over a halt on the younger fetch.
     always @(posedge clk) begin
         if (!rst_n)
             PC <= RESET_PC;
-        else if (!pipeline_stall && !halt)
+        else if (flush || (!pipeline_stall && !halt))
             PC <= PC_next;
     end
 
