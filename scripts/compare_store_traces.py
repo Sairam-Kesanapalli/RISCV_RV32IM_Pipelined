@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from itertools import zip_longest
 from pathlib import Path
 
+from spike_log_to_trace_csv import INSTR_RE
 
 SPIKE_COMMIT = re.compile(
     r"^core\s+0:\s+[0-3]\s+0x([0-9a-f]+)\s+\(0x([0-9a-f]+)\)(.*)$"
@@ -31,10 +32,24 @@ class Store:
         return f"pc=0x{self.pc:08x} addr=0x{self.address:08x} bytes={changes or '(none)'}"
 
 
-def read_spike_stores(path, tohost):
+@dataclass
+class SpikeTrace:
+    stores: list
+    first_line: int
+    last_line: int
+
+
+def read_spike_stores(path, tohost, entry=None):
     stores = []
+    first_line = 1 if entry is None else None
     with path.open() as log:
         for line_number, line in enumerate(log, 1):
+            if first_line is None:
+                instruction_line = INSTR_RE.match(line)
+                if instruction_line and int(instruction_line.group("pc"), 16) == entry:
+                    first_line = line_number
+                continue
+
             commit = SPIKE_COMMIT.match(line)
             if commit is None:
                 continue
@@ -61,8 +76,10 @@ def read_spike_stores(path, tohost):
             if address == tohost and width == 4 and value != 0:
                 if value != 1:
                     raise ValueError(f"{path}:{line_number}: tohost reported 0x{value:08x}")
-                return stores
+                return SpikeTrace(stores, first_line, line_number)
 
+    if first_line is None:
+        raise ValueError(f"{path}: missing entry point 0x{entry:08x}")
     raise ValueError(f"{path}: missing successful word store to tohost at 0x{tohost:08x}")
 
 
@@ -88,6 +105,22 @@ def read_rtl_stores(path):
             yield Store(pc, address, byte_writes)
 
 
+def compare_stores(expected_stores, rtl_log):
+    for index, (expected, actual) in enumerate(
+        zip_longest(expected_stores, read_rtl_stores(rtl_log)), 1
+    ):
+        if expected != actual:
+            print(f"[STORE FAIL] Store #{index}", file=sys.stderr)
+            print("  Spike: " + (expected.describe() if expected else "(no store)"),
+                  file=sys.stderr)
+            print("  RTL:   " + (actual.describe() if actual else "(no store)"),
+                  file=sys.stderr)
+            return False
+
+    print(f"[STORE PASS] {len(expected_stores)} stores matched through tohost")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("spike_log", type=Path, help="Spike output with --log-commits")
@@ -100,23 +133,10 @@ def main():
 
     try:
         spike = read_spike_stores(args.spike_log, args.tohost)
-        for index, (expected, actual) in enumerate(
-            zip_longest(spike, read_rtl_stores(args.rtl_log)), 1
-        ):
-            if expected != actual:
-                print(f"[STORE FAIL] Store #{index}", file=sys.stderr)
-                print("  Spike: " + (expected.describe() if expected else "(no store)"),
-                      file=sys.stderr)
-                print("  RTL:   " + (actual.describe() if actual else "(no store)"),
-                      file=sys.stderr)
-                return 1
+        return 0 if compare_stores(spike.stores, args.rtl_log) else 1
     except (OSError, ValueError) as error:
         print(f"[STORE FAIL] {error}", file=sys.stderr)
         return 1
-
-    print(f"[STORE PASS] {len(spike)} stores matched through tohost")
-    return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
