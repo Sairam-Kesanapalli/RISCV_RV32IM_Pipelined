@@ -32,7 +32,7 @@
  *   ./riscv_dv_sim +PROGRAM_HEX=program.hex +TOHOST=<ELF symbol address>
  *
  * Output:
- *   rtl_trace.log — Retirement trace in the same format as svt_tb.v
+ *   rtl_trace.log — SVT-style retirement trace plus MEM_WRITE records
  ******************************************************************************/
 
 `timescale 1ns/1ps
@@ -197,6 +197,14 @@ module riscv_dv_tb;
             end else if (sim_cycle + 1 >= max_cycles)
                 $fatal(1, "Watchdog expired after %0d cycles without a tohost result", max_cycles);
         end
+    end
+
+    // Sample the same ports on the same edge as the data-memory write.
+    // A write enable on a wrong-path instruction must also appear here.
+    always @(posedge clk) begin
+        if (rst_n && rv.dm.MemWrite)
+            $fdisplay(rtl_trace_file, "MEM_WRITE: pc=0x%08h addr=0x%08h data=0x%08h mask=%04b",
+                rv.ex_mem_pc, rv.dm.addr, rv.dm.write_data, rv.dm.byte_en);
     end
 
     // =========================================================================
