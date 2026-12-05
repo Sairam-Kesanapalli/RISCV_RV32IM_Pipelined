@@ -1,0 +1,6 @@
+// Jump to the last word, then redirect back while fetch sees an unloaded word.
+0100006f
+02a00293
+00c0006f
+00000013
+ff5ff06f
