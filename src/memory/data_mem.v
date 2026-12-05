@@ -10,7 +10,7 @@ module data_mem #(
         input [XLEN-1:0] addr,
         /* verilator lint_on UNUSEDSIGNAL */
         input [3:0] byte_en,
-        output reg [XLEN-1:0] read_data
+    output [XLEN-1:0] read_data
     );
     // BITS FOR ADDRESSING
     localparam ADDR_WIDTH = $clog2(DEPTH);
@@ -36,12 +36,7 @@ module data_mem #(
     end
 
     // COMBINATIONAL READ
-    always @(*) begin
-        if(MemRead)
-            read_data = memory[addr[ADDR_WIDTH+1:2]];
-        else
-            read_data = {XLEN{1'b0}};
-    end
+    assign read_data = (MemRead === 1'b1) ? memory[addr[ADDR_WIDTH+1:2]] : {XLEN{1'b0}};
 
                             // NOTE
     // =========================================================================
