@@ -103,7 +103,7 @@ Two edits to temporary CSV copies demonstrate the boundary. Changing the store r
 
 ### Direct store comparison
 
-The DV testbench writes a `MEM_WRITE:` record on the same clock edge that data memory samples its write enable, address, write data and byte enables. The store checker reads those records alongside Spike's raw `--log-commits` output. Spike's instruction bits give the store width. The RTL mask gives the enabled lanes of the addressed word. Both become a list of byte addresses and values, which the checker compares in store order along with the PC and effective address.
+The DV testbench writes a `MEM_WRITE:` record on the same clock edge that data memory samples its write enable, address, write data and byte enables. Spike's built-in `--log-commits` option prints `mem <address> <value>` for a store. The checker uses Spike's instruction bits to get the store width and the RTL mask to get the enabled lanes. Both become a list of byte addresses and values, which the checker compares in store order along with the PC and effective address.
 
 ```text
 Spike  core   0: 3 0x80000010 (0x006280a3) mem 0x80001001 0xcd
@@ -116,10 +116,13 @@ The store-only smoke test runs `sb`, `sh` and `sw`, then jumps over a wrong-path
 After running the ELF in Spike and completing the DV simulation successfully, pass the same hex `tohost` address to the store checker that you passed to `+TOHOST`. Use the shared-address DV logs.
 
 ```bash
+spike --isa=rv32im -l --log-commits test.elf > spike.log 2>&1
 python3 scripts/compare_store_traces.py spike.log rtl_trace.log --tohost 80001040
 ```
 
-The checker expects Spike to reach a successful `tohost` write and includes that write in the comparison. It returns a nonzero status for the first mismatch, extra or missing write, or invalid trace record. Use it alongside the register comparison. The check observes the write interface. Checking the RAM contents themselves would require a readback or memory signature. [Write monitor](../tb/riscv_dv_tb.v#L202) · [Store checker](../scripts/compare_store_traces.py)
+The checker includes the successful `tohost` write as the final store. In RTL, its write reaches MEM one edge before it retires in WB. When it retires, a younger store can already be in MEM. The monitor excludes writes on that retirement edge so both traces end at the same instruction. The boundary smoke test places another `sw` immediately after the `tohost` store and still matches four writes.
+
+The checker returns a nonzero status for the first mismatch, extra or missing write, or invalid trace record. Use it alongside the register comparison. The check observes the write interface. Checking the RAM contents themselves would require a readback or memory signature. [Write monitor](../tb/riscv_dv_tb.v#L203) · [Store checker](../scripts/compare_store_traces.py)
 
 ## Decisions already in the core and verification flow
 

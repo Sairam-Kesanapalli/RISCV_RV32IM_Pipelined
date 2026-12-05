@@ -82,6 +82,10 @@ module riscv_dv_tb;
     reg test_done;
     reg [31:0] tohost_addr;
     reg [31:0] tohost_value;
+    wire tohost_retiring = rv.mem_wb_valid && rv.mem_wb_is_store &&
+                           rv.mem_wb_alu_result == tohost_addr &&
+                           rv.mem_wb_byte_en == 4'b1111 &&
+                           rv.mem_wb_write_data_in !== 32'd0;
 
     initial begin
         // ---- Parse plusargs ----
@@ -189,9 +193,7 @@ module riscv_dv_tb;
             sim_cycle <= sim_cycle + 1;
 
             // Wait for retirement so the terminating store appears in the trace.
-            if (rv.mem_wb_valid && rv.mem_wb_is_store &&
-                rv.mem_wb_alu_result == tohost_addr &&
-                rv.mem_wb_byte_en == 4'b1111 && rv.mem_wb_write_data_in !== 32'd0) begin
+            if (tohost_retiring) begin
                 tohost_value <= rv.mem_wb_write_data_in;
                 test_done <= 1;
             end else if (sim_cycle + 1 >= max_cycles)
@@ -200,9 +202,10 @@ module riscv_dv_tb;
     end
 
     // Sample the same ports on the same edge as the data-memory write.
-    // A write enable on a wrong-path instruction must also appear here.
+    // The tohost write was sampled in MEM on the previous edge. Any MEM
+    // write during its retirement is younger and outside the trace.
     always @(posedge clk) begin
-        if (rst_n && rv.dm.MemWrite)
+        if (rst_n && !test_done && !tohost_retiring && rv.dm.MemWrite)
             $fdisplay(rtl_trace_file, "MEM_WRITE: pc=0x%08h addr=0x%08h data=0x%08h mask=%04b",
                 rv.ex_mem_pc, rv.dm.addr, rv.dm.write_data, rv.dm.byte_en);
     end
